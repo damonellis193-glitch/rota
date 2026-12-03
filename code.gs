@@ -627,51 +627,70 @@ function deskEnsureSheets_(ss) {
 
 // --- Personal desk icons ---
 const DESK_SHEET_PROFILES = 'DeskProfiles';
-// Keep these lists identical to DP_PROFILE_COLOURS / DP_PROFILE_ICONS in index.html
-const DESK_PROFILE_COLOURS = ['#15803d', '#0f766e', '#0369a1', '#1d4ed8', '#4338ca', '#7e22ce', '#be185d', '#b91c1c', '#c2410c', '#b45309', '#334155', '#000000'];
-const DESK_PROFILE_ICONS = ['initials', '😀', '😎', '🤓', '🥳', '🦄', '🐶', '🐱', '🦊', '🐼', '🐸', '🐝', '🌻', '🌈', '⭐', '🔥', '⚡', '☕', '🍕', '🍩', '⚽', '🏀', '🎧', '🎮', '🎸', '🚀', '💻', '📚', '🌍', '🎄'];
 const DESK_TAGLINE_MAX = 24;
+const DESK_ICON_MAX = 8; // emoji can be several characters (skin tones, flags, joined emoji)
+
+// Any 6-digit hex colour is allowed (the app offers a palette plus a custom picker).
+function deskCleanColour_(c) {
+  c = String(c || '').trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(c) ? c : '';
+}
+
+// 'initials' or a short emoji. Letters, digits, spaces and HTML characters are refused.
+function deskCleanIcon_(icon) {
+  icon = String(icon || '').trim();
+  if (!icon || icon === 'initials') return 'initials';
+  if (icon.length > DESK_ICON_MAX || /[A-Za-z0-9<>&"'`\\\s]/.test(icon)) return 'initials';
+  return icon;
+}
+
+function deskCleanTagline_(t) {
+  return String(t || '').replace(/[\r\n\t]+/g, ' ').trim().substring(0, DESK_TAGLINE_MAX);
+}
 
 function deskReadProfiles_(ss) {
   const sheet = ss.getSheetByName(DESK_SHEET_PROFILES);
   const profiles = {};
   if (!sheet) return profiles;
-  const data = sheet.getDataRange().getValues();
+  const data = sheet.getDataRange().getDisplayValues();
   for (let i = 1; i < data.length; i++) {
     const email = String(data[i][0] || '').trim().toLowerCase();
     if (!email) continue;
-    const colour = String(data[i][1] || '').trim();
-    const icon = String(data[i][2] || '').trim();
-    profiles[email] = {
-      colour: DESK_PROFILE_COLOURS.indexOf(colour) !== -1 ? colour : '',
-      icon: DESK_PROFILE_ICONS.indexOf(icon) !== -1 ? icon : 'initials',
-      tagline: String(data[i][3] || '').trim().substring(0, DESK_TAGLINE_MAX)
-    };
+    profiles[email] = { colour: deskCleanColour_(data[i][1]), icon: deskCleanIcon_(data[i][2]), tagline: deskCleanTagline_(data[i][3]) };
   }
   return profiles;
 }
 
 // Anyone: save how their own desk looks. profile = { colour, icon, tagline }
+// Kept lightweight on purpose: it only touches the DeskProfiles tab and returns just the saved profile.
 function saveMyDeskProfile(profile) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  deskEnsureSheets_(ss);
   const me = deskCurrentEmployee_(ss);
-  if (!me.role) throw new Error('You are not set up in the rota.');
-  const colour = DESK_PROFILE_COLOURS.indexOf(profile && profile.colour) !== -1 ? profile.colour : '';
-  const icon = DESK_PROFILE_ICONS.indexOf(profile && profile.icon) !== -1 ? profile.icon : 'initials';
-  const tagline = String((profile && profile.tagline) || '').replace(/[\r\n\t]+/g, ' ').trim().substring(0, DESK_TAGLINE_MAX);
+  if (!me.role) throw new Error('Your email (' + me.email + ') is not on the Employees list, so your desk could not be saved.');
+  const clean = {
+    colour: deskCleanColour_(profile && profile.colour),
+    icon: deskCleanIcon_(profile && profile.icon),
+    tagline: deskCleanTagline_(profile && profile.tagline)
+  };
 
-  return deskWithLock_(function() {
-    const sheet = ss.getSheetByName(DESK_SHEET_PROFILES);
-    const data = sheet.getDataRange().getValues();
-    let row = -1;
-    for (let i = 1; i < data.length; i++) {
-      if (String(data[i][0] || '').trim().toLowerCase() === me.email.toLowerCase()) { row = i + 1; break; }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) throw new Error('The rota is busy saving something else. Please try again in a moment.');
+  try {
+    let sheet = ss.getSheetByName(DESK_SHEET_PROFILES);
+    if (!sheet) {
+      sheet = ss.insertSheet(DESK_SHEET_PROFILES);
+      sheet.appendRow(['Email', 'Colour', 'Icon', 'Tagline', 'UpdatedAt']);
     }
-    if (row === -1) row = sheet.getLastRow() + 1;
-    sheet.getRange(row, 1, 1, 5).setValues([[me.email, colour, icon, tagline, new Date()]]);
-    return { success: true, planner: deskReadPlanner_(ss) };
-  });
+    const found = sheet.getRange('A:A').createTextFinder(me.email).matchCase(false).matchEntireCell(true).findNext();
+    const row = found && found.getRow() > 1 ? found.getRow() : sheet.getLastRow() + 1;
+    const range = sheet.getRange(row, 1, 1, 5);
+    range.setNumberFormat('@'); // plain text: a tagline like "=hi" or "+44" stays as typed
+    range.setValues([[me.email, clean.colour, clean.icon, clean.tagline, new Date().toISOString()]]);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  return { success: true, email: me.email.toLowerCase(), profile: clean };
 }
 
 function deskTz_() {

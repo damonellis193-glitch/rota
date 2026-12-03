@@ -1120,7 +1120,12 @@
           </div>
           <div>
             <p class="text-xs font-bold uppercase text-gray-500 mb-2">Colour</p>
-            <div id="desk-profile-colours" class="flex flex-wrap gap-2"></div>
+            <div id="desk-profile-colours" class="grid gap-1.5" style="grid-template-columns:repeat(auto-fill,minmax(24px,1fr))"></div>
+            <label class="mt-3 flex items-center gap-2 text-xs text-gray-600 cursor-pointer w-fit">
+              <input type="color" id="desk-profile-custom-colour" oninput="deskProfileDraft.colour = this.value.toLowerCase(); renderDeskProfileModal()" class="w-9 h-7 p-0 border rounded cursor-pointer">
+              <span class="font-bold">Pick any colour</span>
+              <i id="desk-profile-custom-on" class="hidden fa-solid fa-circle-check text-blue-500"></i>
+            </label>
           </div>
           <div>
             <p class="text-xs font-bold uppercase text-gray-500 mb-2">Icon</p>
@@ -1341,7 +1346,7 @@
                 var self = this;
                 window._mockDeskPlanner.profiles = window._mockDeskPlanner.profiles || {};
                 window._mockDeskPlanner.profiles['admin@preview.com'] = { colour: profile.colour, icon: profile.icon, tagline: profile.tagline };
-                setTimeout(function() { self._s({ success: true, planner: JSON.parse(JSON.stringify(window._mockDeskPlanner)) }); }, 300);
+                setTimeout(function() { self._s({ success: true, email: 'admin@preview.com', profile: { colour: profile.colour, icon: profile.icon, tagline: profile.tagline } }); }, 300);
               },
               saveAnnouncement: function(msg) {
                 var self = this;
@@ -4926,8 +4931,9 @@
         return ((parts[0] || '?').charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
       }
 
-      // --- personal desk icons (keep lists identical to DESK_PROFILE_* in code.gs) ---
-      var DP_PROFILE_COLOURS = ['#15803d', '#0f766e', '#0369a1', '#1d4ed8', '#4338ca', '#7e22ce', '#be185d', '#b91c1c', '#c2410c', '#b45309', '#334155', '#000000'];
+      // --- personal desk icons (code.gs accepts any hex colour and any short emoji; these are just the choices offered) ---
+      // rows: light, bright, deep, dark + neutrals
+      var DP_PROFILE_COLOURS = ['#fca5a5', '#fdba74', '#fcd34d', '#fde047', '#bef264', '#86efac', '#6ee7b7', '#5eead4', '#67e8f9', '#7dd3fc', '#93c5fd', '#a5b4fc', '#c4b5fd', '#d8b4fe', '#f0abfc', '#f9a8d4', '#fda4af', '#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', '#10b981', '#14b8a6', '#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7', '#d946ef', '#ec4899', '#f43f5e', '#b91c1c', '#c2410c', '#b45309', '#a16207', '#4d7c0f', '#15803d', '#047857', '#0f766e', '#0e7490', '#0369a1', '#1d4ed8', '#4338ca', '#6d28d9', '#7e22ce', '#a21caf', '#be185d', '#be123c', '#7f1d1d', '#78350f', '#713f12', '#14532d', '#134e4a', '#1e3a8a', '#312e81', '#4c1d95', '#831843', '#e5e7eb', '#9ca3af', '#4b5563', '#334155', '#1f2937', '#000000', '#92400e'];
       var DP_PROFILE_ICONS = ['initials', '😀', '😎', '🤓', '🥳', '🦄', '🐶', '🐱', '🦊', '🐼', '🐸', '🐝', '🌻', '🌈', '⭐', '🔥', '⚡', '☕', '🍕', '🍩', '⚽', '🏀', '🎧', '🎮', '🎸', '🚀', '💻', '📚', '🌍', '🎄'];
       var DP_TAGLINE_MAX = 24;
 
@@ -4935,17 +4941,25 @@
         var profiles = (appData.deskPlanner && appData.deskPlanner.profiles) || {};
         var p = profiles[String(email || '').toLowerCase()] || {};
         return {
-          colour: DP_PROFILE_COLOURS.indexOf(p.colour) !== -1 ? p.colour : '#15803d',
-          icon: DP_PROFILE_ICONS.indexOf(p.icon) !== -1 ? p.icon : 'initials',
+          colour: /^#[0-9a-fA-F]{6}$/.test(p.colour || '') ? String(p.colour).toLowerCase() : '#15803d',
+          icon: p.icon && p.icon !== 'initials' && String(p.icon).length <= 8 && !/[A-Za-z0-9<>&"'`\\\s]/.test(p.icon) ? p.icon : 'initials',
           tagline: String(p.tagline || '').substring(0, DP_TAGLINE_MAX)
         };
+      }
+
+      // dark text on pale colours, white text on strong ones
+      function dpTextOn(hex) {
+        var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+        if (!m) return '#ffffff';
+        var lum = (0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16)) / 255;
+        return lum > 0.62 ? '#111827' : '#ffffff';
       }
 
       // round avatar in the person's own colour, showing their emoji or initials
       function dpAvatarHtml(email, sizeCls, profileOverride) {
         var p = profileOverride || dpProfile(email);
         var isEmoji = p.icon !== 'initials';
-        return '<span class="' + sizeCls + ' shrink-0 rounded-full text-white flex items-center justify-center font-bold ' + (isEmoji ? 'text-sm' : 'text-[10px]') + '" style="background-color:' + dpEsc(p.colour) + '">' +
+        return '<span class="' + sizeCls + ' shrink-0 rounded-full flex items-center justify-center font-bold ' + (isEmoji ? 'text-sm' : 'text-[10px]') + '" style="background-color:' + dpEsc(p.colour) + ';color:' + dpTextOn(p.colour) + '">' +
           dpEsc(isEmoji ? p.icon : dpInitials(email)) + '</span>';
       }
 
@@ -5230,8 +5244,12 @@
         if (previewOnly) return;
         document.getElementById('desk-profile-colours').innerHTML = DP_PROFILE_COLOURS.map(function(c) {
           var on = c === d.colour;
-          return '<button type="button" onclick="deskProfileDraft.colour=\'' + c + '\'; renderDeskProfileModal()" title="' + c + '" class="w-8 h-8 rounded-full border-2 ' + (on ? 'border-gray-900 ring-2 ring-offset-1 ring-blue-400' : 'border-white shadow') + '" style="background-color:' + c + '"></button>';
+          return '<button type="button" onclick="deskProfileDraft.colour=\'' + c + '\'; renderDeskProfileModal()" title="' + c + '" class="w-6 h-6 rounded-full border-2 ' + (on ? 'border-gray-900 ring-2 ring-offset-1 ring-blue-400' : 'border-white shadow') + '" style="background-color:' + c + '"></button>';
         }).join('');
+        var custom = document.getElementById('desk-profile-custom-colour');
+        if (custom) custom.value = d.colour;
+        var customOn = document.getElementById('desk-profile-custom-on');
+        if (customOn) customOn.classList.toggle('hidden', DP_PROFILE_COLOURS.indexOf(d.colour) !== -1);
         document.getElementById('desk-profile-icons').innerHTML = DP_PROFILE_ICONS.map(function(icon, i) {
           var on = icon === d.icon;
           var label = icon === 'initials' ? '<span class="text-[10px] font-bold">' + dpEsc(dpInitials(me)) + '</span>' : dpEsc(icon);
@@ -5239,21 +5257,38 @@
         }).join('');
       }
 
+      // Shows the new look straight away, then saves in the background (puts the old look back if the save fails).
       function saveDeskProfile() {
-        var btn = document.getElementById('desk-profile-save-btn');
-        btn.disabled = true;
-        btn.textContent = 'Saving...';
+        var email = String(appData.currentUser.email || '').toLowerCase();
         var draft = { colour: deskProfileDraft.colour, icon: deskProfileDraft.icon, tagline: String(deskProfileDraft.tagline || '').trim().substring(0, DP_TAGLINE_MAX) };
+        appData.deskPlanner = appData.deskPlanner || { config: { banks: [] }, weekly: {}, dates: {} };
+        var profiles = appData.deskPlanner.profiles = appData.deskPlanner.profiles || {};
+        var previous = profiles[email];
+        profiles[email] = draft;
+        var rerender = function() {
+          renderDeskPlan();
+          var planner = document.getElementById('view-desk-planner');
+          if (planner && !planner.classList.contains('hidden')) renderDeskPlanner();
+        };
+        closeModals();
+        rerender();
+        dpToast('Saving your desk...');
         google.script.run
           .withSuccessHandler(function(res) {
-            btn.disabled = false; btn.textContent = 'Save';
-            if (res && res.planner) appData.deskPlanner = res.planner;
-            closeModals();
-            renderDeskPlan();
-            var planner = document.getElementById('view-desk-planner');
-            if (planner && !planner.classList.contains('hidden')) renderDeskPlanner();
+            if (res && res.profile) appData.deskPlanner.profiles[res.email || email] = res.profile;
+            rerender();
+            dpToast('Your desk is saved');
           })
-          .withFailureHandler(function(err) { btn.disabled = false; btn.textContent = 'Save'; handleServerError(err); })
+          .withFailureHandler(function(err) {
+            if (previous) profiles[email] = previous; else delete profiles[email];
+            rerender();
+            var msg = String((err && err.message) || err);
+            if (/saveMyDeskProfile|not found|unknown function/i.test(msg)) {
+              alert('Your desk could not be saved because the server code is out of date.\n\nAn admin needs to paste the latest code.gs into Apps Script and deploy a new version.');
+            } else {
+              alert('Your desk could not be saved: ' + msg);
+            }
+          })
           .saveMyDeskProfile(draft);
       }
 
@@ -5612,6 +5647,7 @@
       function dpToast(message) {
         var el = document.getElementById('dp-toast');
         if (!el) return;
+        if (el.parentNode !== document.body) document.body.appendChild(el); // so it shows on any tab, not just the planner
         el.textContent = message;
         el.classList.remove('hidden');
         clearTimeout(window._dpToastTimer);
