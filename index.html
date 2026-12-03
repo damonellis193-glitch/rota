@@ -357,6 +357,7 @@
           <div class="flex justify-between items-center mb-4 shrink-0">
             <h2 class="text-2xl font-bold text-green-900">Desk Plan Rota</h2>
             <div class="flex items-center space-x-2">
+              <button onclick="openDeskProfileModal()" class="mr-2 px-3 py-2 rounded text-sm font-bold bg-white border border-blue-300 text-blue-700 hover:bg-blue-50 shadow-sm"><i class="fa-solid fa-palette mr-1"></i>Customise my desk</button>
               <label for="desk-date-picker" class="text-sm font-bold text-gray-600 mr-2">Select Date:</label>
               <input type="date" id="desk-date-picker" onchange="renderDeskPlan()" class="border border-green-300 rounded px-3 py-2 text-sm bg-white text-green-900 focus:outline-none focus:ring-2 focus:ring-green-500 font-bold shadow-sm">
             </div>
@@ -566,6 +567,25 @@
                 <p class="text-xs font-bold uppercase text-gray-500 mb-1">Preview</p>
                 <div id="announcement-preview" class="text-sm"><span class="text-gray-400 italic">Type a message to see how it will look.</span></div>
               </div>
+            </div>
+          </div>
+
+          <!-- DESK SUMMARY (Admin Only) -->
+          <div id="admin-only-desk-summary" class="bg-white rounded-xl shadow overflow-hidden border-t-4 border-green-600">
+            <div onclick="toggleElement('desk-summary-container', 'desk-summary-icon'); renderDeskSummary();" class="px-6 py-4 border-b border-gray-100 bg-green-50 flex justify-between items-center cursor-pointer select-none">
+              <h3 class="font-bold text-green-900"><i class="fa-solid fa-chair mr-2"></i>Desk Summary <span class="font-normal text-xs text-gray-500 ml-1">who keeps the same desk and who moves</span></h3>
+              <i id="desk-summary-icon" class="fa-solid fa-chevron-down text-green-900 transition-transform"></i>
+            </div>
+            <div id="desk-summary-container" class="hidden p-6">
+              <div class="flex justify-end mb-3">
+                <select id="desk-summary-filter" onchange="renderDeskSummary()" class="border rounded px-3 py-1 text-sm bg-white">
+                  <option value="all">Everyone</option>
+                  <option value="moves">Only people who move desks</option>
+                  <option value="same">Only people with the same desk</option>
+                  <option value="nodesk">Only people with no desk set</option>
+                </select>
+              </div>
+              <div id="desk-summary-body"></div>
             </div>
           </div>
 
@@ -1089,6 +1109,35 @@
     </div>
 
     <!-- WFH Swap Modal -->
+    <!-- Customise My Desk Modal -->
+    <div id="modal-desk-profile" class="hidden fixed inset-0 bg-gray-900 bg-opacity-60 flex items-center justify-center z-50 backdrop-blur-sm">
+      <div class="bg-white rounded-xl shadow-2xl w-full max-w-md mx-4 overflow-hidden max-h-[90vh] flex flex-col">
+        <div class="bg-blue-600 p-4 text-white flex justify-between items-center"><h3 class="font-bold"><i class="fa-solid fa-palette mr-2"></i>Customise my desk</h3><button onclick="closeModals()" class="text-white"><i class="fa-solid fa-times"></i></button></div>
+        <div class="p-5 overflow-y-auto space-y-4">
+          <div class="flex items-center gap-4">
+            <div id="desk-profile-preview" class="w-24 h-20 shrink-0 rounded-lg border-2 border-green-400 bg-white shadow-sm flex flex-col items-center justify-center text-center p-1 leading-tight text-xs"></div>
+            <p class="text-xs text-gray-500">This is how your desk looks to everyone on the Desk Plan. Your name always shows.</p>
+          </div>
+          <div>
+            <p class="text-xs font-bold uppercase text-gray-500 mb-2">Colour</p>
+            <div id="desk-profile-colours" class="flex flex-wrap gap-2"></div>
+          </div>
+          <div>
+            <p class="text-xs font-bold uppercase text-gray-500 mb-2">Icon</p>
+            <div id="desk-profile-icons" class="grid grid-cols-8 gap-1.5"></div>
+          </div>
+          <div>
+            <label for="desk-profile-tagline" class="text-xs font-bold uppercase text-gray-500 block mb-1">Tagline (optional)</label>
+            <input type="text" id="desk-profile-tagline" maxlength="24" oninput="deskProfileDraft.tagline = this.value; renderDeskProfileModal(true)" class="w-full border rounded p-2 text-sm" placeholder="e.g. Headphones on 🎧">
+          </div>
+        </div>
+        <div class="px-5 py-3 border-t flex justify-end gap-2">
+          <button onclick="closeModals()" class="px-4 py-2 text-gray-500 hover:text-gray-700 text-sm">Cancel</button>
+          <button id="desk-profile-save-btn" onclick="saveDeskProfile()" class="btn-primary px-6 py-2 rounded font-bold text-sm">Save</button>
+        </div>
+      </div>
+    </div>
+
     <div id="modal-wfh-swap" class="hidden fixed inset-0 bg-gray-900 bg-opacity-60 flex items-center justify-center z-50 backdrop-blur-sm">
       <div class="bg-white rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col" style="max-height:90vh;">
         <div class="morrisons-green p-4 text-white flex justify-between items-center border-b-4 border-yellow-400 shrink-0">
@@ -1286,6 +1335,12 @@
                 var self = this;
                 window._mockDeskPlanner.dates[dateKey] = JSON.parse(JSON.stringify(changes));
                 if (!Object.keys(changes).length) delete window._mockDeskPlanner.dates[dateKey];
+                setTimeout(function() { self._s({ success: true, planner: JSON.parse(JSON.stringify(window._mockDeskPlanner)) }); }, 300);
+              },
+              saveMyDeskProfile: function(profile) {
+                var self = this;
+                window._mockDeskPlanner.profiles = window._mockDeskPlanner.profiles || {};
+                window._mockDeskPlanner.profiles['admin@preview.com'] = { colour: profile.colour, icon: profile.icon, tagline: profile.tagline };
                 setTimeout(function() { self._s({ success: true, planner: JSON.parse(JSON.stringify(window._mockDeskPlanner)) }); }, 300);
               },
               saveAnnouncement: function(msg) {
@@ -1698,6 +1753,7 @@
           renderAllowanceChanges();
           loadEmailSettings();
           loadAnnouncementEditor();
+          if (!document.getElementById('desk-summary-container').classList.contains('hidden')) renderDeskSummary();
         }
       }
 
@@ -2566,7 +2622,7 @@
         renderActiveBookings();
 
         // Show/hide admin-only sections
-        var adminOnlySections = ['admin-only-announcement', 'admin-only-allowance-changes', 'admin-only-email-settings', 'admin-only-colleague-mgmt', 'my-morri-section', 'my-morri-removals-section', 'admin-only-sickness', 'admin-only-audit-logs'];
+        var adminOnlySections = ['admin-only-announcement', 'admin-only-desk-summary','admin-only-allowance-changes', 'admin-only-email-settings', 'admin-only-colleague-mgmt', 'my-morri-section', 'my-morri-removals-section', 'admin-only-sickness', 'admin-only-audit-logs'];
         adminOnlySections.forEach(function(id) {
           var el = document.getElementById(id);
           if (el) el.classList.toggle('hidden', !isAdmin);
@@ -3508,7 +3564,7 @@
       }
 
       function closeModals() {
-        ['modal-booking','modal-employee','modal-schedule','modal-chaser','modal-carryover','modal-allowance-change','modal-wfh-swap'].forEach(function(id) { var el = document.getElementById(id); if (el) el.classList.add('hidden'); });
+        ['modal-booking','modal-employee','modal-schedule','modal-chaser','modal-carryover','modal-allowance-change','modal-wfh-swap','modal-desk-profile'].forEach(function(id) { var el = document.getElementById(id); if (el) el.classList.add('hidden'); });
       }
 
       function sendChaser() {
@@ -4869,6 +4925,30 @@
         var parts = String(dpName(email)).trim().split(/\s+/);
         return ((parts[0] || '?').charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
       }
+
+      // --- personal desk icons (keep lists identical to DESK_PROFILE_* in code.gs) ---
+      var DP_PROFILE_COLOURS = ['#15803d', '#0f766e', '#0369a1', '#1d4ed8', '#4338ca', '#7e22ce', '#be185d', '#b91c1c', '#c2410c', '#b45309', '#334155', '#000000'];
+      var DP_PROFILE_ICONS = ['initials', '😀', '😎', '🤓', '🥳', '🦄', '🐶', '🐱', '🦊', '🐼', '🐸', '🐝', '🌻', '🌈', '⭐', '🔥', '⚡', '☕', '🍕', '🍩', '⚽', '🏀', '🎧', '🎮', '🎸', '🚀', '💻', '📚', '🌍', '🎄'];
+      var DP_TAGLINE_MAX = 24;
+
+      function dpProfile(email) {
+        var profiles = (appData.deskPlanner && appData.deskPlanner.profiles) || {};
+        var p = profiles[String(email || '').toLowerCase()] || {};
+        return {
+          colour: DP_PROFILE_COLOURS.indexOf(p.colour) !== -1 ? p.colour : '#15803d',
+          icon: DP_PROFILE_ICONS.indexOf(p.icon) !== -1 ? p.icon : 'initials',
+          tagline: String(p.tagline || '').substring(0, DP_TAGLINE_MAX)
+        };
+      }
+
+      // round avatar in the person's own colour, showing their emoji or initials
+      function dpAvatarHtml(email, sizeCls, profileOverride) {
+        var p = profileOverride || dpProfile(email);
+        var isEmoji = p.icon !== 'initials';
+        return '<span class="' + sizeCls + ' shrink-0 rounded-full text-white flex items-center justify-center font-bold ' + (isEmoji ? 'text-sm' : 'text-[10px]') + '" style="background-color:' + dpEsc(p.colour) + '">' +
+          dpEsc(isEmoji ? p.icon : dpInitials(email)) + '</span>';
+      }
+
       function dpSortedEmployees() {
         return (appData.employees || []).slice().sort(function(a, b) { return String(a.name).localeCompare(String(b.name)); });
       }
@@ -4991,10 +5071,13 @@
         }).join('') + '</div>';
       }
 
-      function dpPersonTileHtml(email, sub, subCls, avatarCls) {
-        return '<div class="w-7 h-7 rounded-full ' + (avatarCls || 'bg-green-700') + ' text-white flex items-center justify-center text-[10px] font-bold mb-0.5">' + dpEsc(dpInitials(email)) + '</div>' +
+      // sub = status line (e.g. 'Your desk', 'WFH'); without one, the person's own tagline shows instead
+      function dpPersonTileHtml(email, sub, subCls) {
+        var tagline = dpProfile(email).tagline;
+        return '<div class="mb-0.5">' + dpAvatarHtml(email, 'w-7 h-7') + '</div>' +
           '<span class="font-bold text-gray-800 truncate w-full">' + dpEsc(dpShortName(email)) + '</span>' +
-          (sub ? '<span class="text-[9px] font-bold truncate w-full ' + (subCls || 'text-gray-500') + '">' + dpEsc(sub) + '</span>' : '');
+          (sub ? '<span class="text-[9px] font-bold truncate w-full ' + (subCls || 'text-gray-500') + '">' + dpEsc(sub) + '</span>'
+               : (tagline ? '<span class="text-[9px] italic text-gray-500 truncate w-full">' + dpEsc(tagline) + '</span>' : ''));
       }
 
       // ─── READ-ONLY DESK PLAN (everyone) ───
@@ -5055,7 +5138,7 @@
             var isMe = String(s.email).toLowerCase() === me;
             var reserved = s.source === 'self';
             if (isMe) {
-              return { cls: 'bg-blue-100 border-blue-500 shadow-md ring-2 ring-blue-300', html: dpPersonTileHtml(s.email, 'Your desk', 'text-blue-700', 'bg-blue-600') };
+              return { cls: 'bg-blue-100 border-blue-500 shadow-md ring-2 ring-blue-300', html: dpPersonTileHtml(s.email, 'Your desk', 'text-blue-700') };
             }
             var sub = reserved ? 'Reserved' : (st.code === 'office' ? '' : st.label);
             var cls = reserved ? 'bg-amber-50 border-amber-400' : 'bg-white border-green-400 shadow-sm';
@@ -5123,6 +5206,159 @@
       function cancelPendingOfficeBooking() {
         window.pendingOfficeBooking = null;
         renderDeskPlan();
+      }
+
+      // ─── CUSTOMISE MY DESK ───
+      var deskProfileDraft = null;
+
+      function openDeskProfileModal() {
+        var p = dpProfile(appData.currentUser.email);
+        deskProfileDraft = { colour: p.colour, icon: p.icon, tagline: p.tagline };
+        document.getElementById('desk-profile-tagline').value = p.tagline;
+        renderDeskProfileModal();
+        document.getElementById('modal-desk-profile').classList.remove('hidden');
+      }
+
+      function renderDeskProfileModal(previewOnly) {
+        var d = deskProfileDraft;
+        var me = appData.currentUser.email;
+        var tag = String(d.tagline || '').trim();
+        document.getElementById('desk-profile-preview').innerHTML =
+          '<div class="mb-0.5">' + dpAvatarHtml(me, 'w-7 h-7', d) + '</div>' +
+          '<span class="font-bold text-gray-800 truncate w-full">' + dpEsc(dpShortName(me)) + '</span>' +
+          (tag ? '<span class="text-[9px] italic text-gray-500 truncate w-full">' + dpEsc(tag) + '</span>' : '');
+        if (previewOnly) return;
+        document.getElementById('desk-profile-colours').innerHTML = DP_PROFILE_COLOURS.map(function(c) {
+          var on = c === d.colour;
+          return '<button type="button" onclick="deskProfileDraft.colour=\'' + c + '\'; renderDeskProfileModal()" title="' + c + '" class="w-8 h-8 rounded-full border-2 ' + (on ? 'border-gray-900 ring-2 ring-offset-1 ring-blue-400' : 'border-white shadow') + '" style="background-color:' + c + '"></button>';
+        }).join('');
+        document.getElementById('desk-profile-icons').innerHTML = DP_PROFILE_ICONS.map(function(icon, i) {
+          var on = icon === d.icon;
+          var label = icon === 'initials' ? '<span class="text-[10px] font-bold">' + dpEsc(dpInitials(me)) + '</span>' : dpEsc(icon);
+          return '<button type="button" onclick="deskProfileDraft.icon=DP_PROFILE_ICONS[' + i + ']; renderDeskProfileModal()" title="' + (icon === 'initials' ? 'My initials' : '') + '" class="h-9 rounded-lg border text-lg flex items-center justify-center ' + (on ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-300' : 'border-gray-200 hover:bg-gray-50') + '">' + label + '</button>';
+        }).join('');
+      }
+
+      function saveDeskProfile() {
+        var btn = document.getElementById('desk-profile-save-btn');
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+        var draft = { colour: deskProfileDraft.colour, icon: deskProfileDraft.icon, tagline: String(deskProfileDraft.tagline || '').trim().substring(0, DP_TAGLINE_MAX) };
+        google.script.run
+          .withSuccessHandler(function(res) {
+            btn.disabled = false; btn.textContent = 'Save';
+            if (res && res.planner) appData.deskPlanner = res.planner;
+            closeModals();
+            renderDeskPlan();
+            var planner = document.getElementById('view-desk-planner');
+            if (planner && !planner.classList.contains('hidden')) renderDeskPlanner();
+          })
+          .withFailureHandler(function(err) { btn.disabled = false; btn.textContent = 'Save'; handleServerError(err); })
+          .saveMyDeskProfile(draft);
+      }
+
+      // ─── ADMIN DESK SUMMARY ───
+      // Who keeps the same desk all week, who moves (and on which days), plus upcoming date-specific moves.
+      function dpSeatShort(seatId) {
+        var parts = String(seatId).split('-');
+        var bank = dpPlanner().config.banks.find(function(b) { return b.id === parts[0]; });
+        return (bank ? bank.name : parts[0]) + ' ' + parts[1];
+      }
+
+      function dpWeeklySeatOf(email, day) {
+        var w = dpPlanner().weekly[day] || {};
+        var low = String(email).toLowerCase();
+        return Object.keys(w).find(function(id) { return String(w[id]).toLowerCase() === low; }) || null;
+      }
+
+      function dpBuildDeskSummary() {
+        var people = [];
+        dpSortedEmployees().forEach(function(e) {
+          var days = DP_WEEKDAYS.map(function(day) {
+            return { day: day, seat: dpWeeklySeatOf(e.email, day), status: dpScheduleStatus(e.email, day) };
+          });
+          var seatedDays = days.filter(function(d) { return d.seat; });
+          var inNoDesk = days.filter(function(d) { return !d.seat && d.status.code === 'office'; });
+          var distinct = seatedDays.map(function(d) { return d.seat; }).filter(function(s, i, a) { return a.indexOf(s) === i; });
+          var kind = !seatedDays.length ? (inNoDesk.length ? 'nodesk' : 'out') : (distinct.length === 1 ? 'same' : 'moves');
+          // group consecutive-or-not days by seat: "Mon, Tue: Merch Bank 3 · Wed: Trade Bank 1"
+          var groups = distinct.map(function(seat) {
+            return seatedDays.filter(function(d) { return d.seat === seat; }).map(function(d) { return d.day.substring(0, 3); }).join(', ') + ': ' + dpSeatShort(seat);
+          });
+          people.push({ e: e, days: days, kind: kind, groups: groups, inNoDesk: inNoDesk });
+        });
+
+        // upcoming: next 14 days, anyone sitting somewhere other than their standard-week desk
+        var upcoming = [];
+        var d = new Date(); d.setHours(0, 0, 0, 0);
+        for (var i = 0; i < 14; i++) {
+          var key = dpKey(d);
+          var day = DP_DAY_NAMES[d.getDay()];
+          d.setDate(d.getDate() + 1);
+          if (DP_WEEKDAYS.indexOf(day) === -1) continue;
+          var r = dpResolve(key);
+          Object.keys(r.seats).forEach(function(seatId) {
+            var s = r.seats[seatId];
+            if (!s.email || s.source === 'weekly') return;
+            var usual = dpWeeklySeatOf(s.email, day);
+            if (usual === seatId) return;
+            upcoming.push({ key: key, email: s.email, from: usual, to: seatId, reserved: s.source === 'self' });
+          });
+        }
+        upcoming.sort(function(a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : dpName(a.email).localeCompare(dpName(b.email)); });
+        return { people: people, upcoming: upcoming };
+      }
+
+      function renderDeskSummary() {
+        var box = document.getElementById('desk-summary-body');
+        if (!box || !appData.currentUser || appData.currentUser.role !== 'Admin') return;
+        var data = dpBuildDeskSummary();
+        var filter = (document.getElementById('desk-summary-filter') || {}).value || 'all';
+        var count = function(k) { return data.people.filter(function(p) { return k === 'nodesk' ? p.inNoDesk.length > 0 : p.kind === k; }).length; };
+        var badge = {
+          same:   '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-green-100 text-green-800">Same desk</span>',
+          moves:  '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">Moves desks</span>',
+          nodesk: '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">No desk set</span>',
+          out:    '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 text-gray-500">Not in office</span>'
+        };
+        var order = { moves: 0, nodesk: 1, same: 2, out: 3 };
+        var rows = data.people.filter(function(p) { return filter === 'all' || (filter === 'nodesk' ? p.inNoDesk.length > 0 : p.kind === filter); })
+          .sort(function(a, b) { return order[a.kind] - order[b.kind] || String(a.e.name).localeCompare(String(b.e.name)); });
+
+        var html = '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">' +
+          [['same', 'Same desk every day', 'text-green-700'], ['moves', 'Move desks in the week', 'text-amber-700'], ['nodesk', 'In on a day with no desk set', 'text-red-600'], ['out', 'Never in the office', 'text-gray-500']].map(function(c) {
+            return '<div class="bg-gray-50 border rounded-lg p-3 text-center"><div class="text-2xl font-bold ' + c[2] + '">' + count(c[0]) + '</div><div class="text-xs text-gray-500">' + c[1] + '</div></div>';
+          }).join('') + '</div>';
+
+        html += '<p class="text-xs font-bold uppercase text-gray-500 mb-2">Standard week</p><div class="overflow-x-auto"><table class="w-full min-w-[900px] text-left text-sm"><thead class="bg-gray-50 text-gray-600 text-xs uppercase"><tr><th class="p-2">Colleague</th>' +
+          DP_WEEKDAYS.map(function(day) { return '<th class="p-2">' + day.substring(0, 3) + '</th>'; }).join('') + '<th class="p-2">Pattern</th></tr></thead><tbody>';
+        rows.forEach(function(p) {
+          html += '<tr class="border-b border-gray-100 hover:bg-gray-50"><td class="p-2 min-w-[160px]"><div class="flex items-center gap-2">' + dpAvatarHtml(p.e.email, 'w-6 h-6') + '<span class="font-bold text-gray-700">' + dpEsc(p.e.name) + '</span></div></td>' +
+            p.days.map(function(d) {
+              if (d.seat) return '<td class="p-2 whitespace-nowrap"><span class="font-bold text-green-800">' + dpEsc(dpSeatShort(d.seat)) + '</span></td>';
+              if (d.status.code === 'office') return '<td class="p-2 whitespace-nowrap text-red-600 text-xs font-bold">In, no desk</td>';
+              return '<td class="p-2 whitespace-nowrap text-gray-400 text-xs">' + dpEsc(d.status.label) + '</td>';
+            }).join('') +
+            '<td class="p-2 min-w-[220px]">' + badge[p.kind] + (p.kind === 'moves' ? '<div class="text-[11px] text-gray-500 mt-1">' + dpEsc(p.groups.join(' · ')) + '</div>' : '') +
+            (p.inNoDesk.length && p.kind !== 'nodesk' ? '<div class="text-[11px] text-red-600 font-bold mt-1">No desk: ' + dpEsc(p.inNoDesk.map(function(d) { return d.day.substring(0, 3); }).join(', ')) + '</div>' : '') + '</td></tr>';
+        });
+        if (!rows.length) html += '<tr><td colspan="7" class="p-4 text-center text-gray-400 italic">Nobody matches this filter.</td></tr>';
+        html += '</tbody></table></div>';
+
+        html += '<p class="text-xs font-bold uppercase text-gray-500 mt-6 mb-2">Changes from the standard week - next 2 weeks</p>';
+        if (!data.upcoming.length) {
+          html += '<p class="text-sm text-gray-400 italic">No date-specific moves or desk reservations coming up.</p>';
+        } else {
+          html += '<div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-gray-50 text-gray-600 text-xs uppercase"><tr><th class="p-2">Date</th><th class="p-2">Colleague</th><th class="p-2">Usual desk</th><th class="p-2">Sitting at</th><th class="p-2">Why</th></tr></thead><tbody>' +
+            data.upcoming.map(function(u) {
+              return '<tr class="border-b border-gray-100"><td class="p-2 whitespace-nowrap">' + dpEsc(dpParseKey(u.key).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })) + '</td>' +
+                '<td class="p-2 font-bold text-gray-700">' + dpEsc(dpName(u.email)) + '</td>' +
+                '<td class="p-2 text-gray-500">' + (u.from ? dpEsc(dpSeatShort(u.from)) : '<span class="italic">none that day</span>') + '</td>' +
+                '<td class="p-2 font-bold text-green-800">' + dpEsc(dpSeatShort(u.to)) + '</td>' +
+                '<td class="p-2 text-xs text-gray-500">' + (u.reserved ? 'Booked an office day' : 'Changed by admin') + '</td></tr>';
+            }).join('') + '</tbody></table></div>';
+        }
+        box.innerHTML = html;
       }
 
       // ─── ADMIN DESK PLANNER ───
@@ -5386,7 +5622,7 @@
         var selected = dpState.selected && String(dpState.selected).toLowerCase() === String(email).toLowerCase();
         return '<div draggable="true" data-drag-email="' + dpEsc(email) + '" class="flex items-center gap-2 px-2 py-1.5 rounded-lg border cursor-grab active:cursor-grabbing text-xs ' +
           (selected ? 'ring-2 ring-yellow-400 border-yellow-400 bg-yellow-50 ' : 'border-gray-200 bg-white hover:border-green-400 ') + (extraCls || '') + '">' +
-          '<span class="w-6 h-6 shrink-0 rounded-full bg-green-700 text-white flex items-center justify-center text-[10px] font-bold">' + dpEsc(dpInitials(email)) + '</span>' +
+          dpAvatarHtml(email, 'w-6 h-6') +
           '<span class="flex-1 min-w-0"><span class="block font-bold text-gray-800 truncate">' + dpEsc(dpName(email)) + '</span>' +
           (sub ? '<span class="block text-[10px] truncate ' + (subCls || 'text-gray-500') + '">' + dpEsc(sub) + '</span>' : '') + '</span></div>';
       }

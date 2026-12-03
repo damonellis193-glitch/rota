@@ -619,6 +619,59 @@ function deskEnsureSheets_(ss) {
     s.appendRow(['Date', 'Seat', 'Email', 'Source', 'BookingID', 'UpdatedBy', 'UpdatedAt']);
     s.getRange('A:A').setNumberFormat('@'); // keep dates as plain text, no timezone shifts
   }
+  if (!ss.getSheetByName(DESK_SHEET_PROFILES)) {
+    const s = ss.insertSheet(DESK_SHEET_PROFILES);
+    s.appendRow(['Email', 'Colour', 'Icon', 'Tagline', 'UpdatedAt']);
+  }
+}
+
+// --- Personal desk icons ---
+const DESK_SHEET_PROFILES = 'DeskProfiles';
+// Keep these lists identical to DP_PROFILE_COLOURS / DP_PROFILE_ICONS in index.html
+const DESK_PROFILE_COLOURS = ['#15803d', '#0f766e', '#0369a1', '#1d4ed8', '#4338ca', '#7e22ce', '#be185d', '#b91c1c', '#c2410c', '#b45309', '#334155', '#000000'];
+const DESK_PROFILE_ICONS = ['initials', '😀', '😎', '🤓', '🥳', '🦄', '🐶', '🐱', '🦊', '🐼', '🐸', '🐝', '🌻', '🌈', '⭐', '🔥', '⚡', '☕', '🍕', '🍩', '⚽', '🏀', '🎧', '🎮', '🎸', '🚀', '💻', '📚', '🌍', '🎄'];
+const DESK_TAGLINE_MAX = 24;
+
+function deskReadProfiles_(ss) {
+  const sheet = ss.getSheetByName(DESK_SHEET_PROFILES);
+  const profiles = {};
+  if (!sheet) return profiles;
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    const email = String(data[i][0] || '').trim().toLowerCase();
+    if (!email) continue;
+    const colour = String(data[i][1] || '').trim();
+    const icon = String(data[i][2] || '').trim();
+    profiles[email] = {
+      colour: DESK_PROFILE_COLOURS.indexOf(colour) !== -1 ? colour : '',
+      icon: DESK_PROFILE_ICONS.indexOf(icon) !== -1 ? icon : 'initials',
+      tagline: String(data[i][3] || '').trim().substring(0, DESK_TAGLINE_MAX)
+    };
+  }
+  return profiles;
+}
+
+// Anyone: save how their own desk looks. profile = { colour, icon, tagline }
+function saveMyDeskProfile(profile) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  deskEnsureSheets_(ss);
+  const me = deskCurrentEmployee_(ss);
+  if (!me.role) throw new Error('You are not set up in the rota.');
+  const colour = DESK_PROFILE_COLOURS.indexOf(profile && profile.colour) !== -1 ? profile.colour : '';
+  const icon = DESK_PROFILE_ICONS.indexOf(profile && profile.icon) !== -1 ? profile.icon : 'initials';
+  const tagline = String((profile && profile.tagline) || '').replace(/[\r\n\t]+/g, ' ').trim().substring(0, DESK_TAGLINE_MAX);
+
+  return deskWithLock_(function() {
+    const sheet = ss.getSheetByName(DESK_SHEET_PROFILES);
+    const data = sheet.getDataRange().getValues();
+    let row = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0] || '').trim().toLowerCase() === me.email.toLowerCase()) { row = i + 1; break; }
+    }
+    if (row === -1) row = sheet.getLastRow() + 1;
+    sheet.getRange(row, 1, 1, 5).setValues([[me.email, colour, icon, tagline, new Date()]]);
+    return { success: true, planner: deskReadPlanner_(ss) };
+  });
 }
 
 function deskTz_() {
@@ -702,7 +755,7 @@ function deskReadPlanner_(ss) {
       bookingId: String(dData[i][4] || '').trim()
     };
   }
-  return { config: config, weekly: weekly, dates: dates };
+  return { config: config, weekly: weekly, dates: dates, profiles: deskReadProfiles_(ss) };
 }
 
 function deskCurrentEmployee_(ss) {
