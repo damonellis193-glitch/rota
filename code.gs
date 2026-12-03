@@ -381,16 +381,13 @@ function getInitialData() {
       appSettings = {};
     }
 
-    // 10. Get Desk Plan Map
-    let deskPlan = [];
+    // 10. Get Desk Planner (banks, weekly plan, per-date changes)
+    let deskPlanner = null;
     try {
-      const deskSheet = ss.getSheetByName('Sheet1');
-      if (deskSheet) {
-        deskPlan = deskSheet.getDataRange().getValues();
-      }
+      deskPlanner = deskReadPlanner_(ss);
     } catch (deskError) {
-      console.error('[Backend] Error loading desk plan: ' + deskError.toString());
-      deskPlan = [];
+      console.error('[Backend] Error loading desk planner: ' + deskError.toString());
+      deskPlanner = { config: DESK_DEFAULT_CONFIG, weekly: {}, dates: {} };
     }
 
     // 11. Get Birthdays
@@ -414,21 +411,6 @@ function getInitialData() {
       birthdays = [];
     }
 
-    // 12. Get Desk Overrides
-    let dailyOverrides = {};
-    try {
-      const overridesSheet = ss.getSheetByName('DeskOverrides');
-      if (overridesSheet) {
-        const data = overridesSheet.getRange(2, 1).getValue();
-        if (data) {
-          dailyOverrides = JSON.parse(data);
-        }
-      }
-    } catch (overrideError) {
-      console.error('[Backend] Error loading desk overrides: ' + overrideError.toString());
-      dailyOverrides = {};
-    }
-
     console.log('[Backend] Returning data successfully');
     console.log('[Backend] Employees count: ' + employees.length);
     console.log('[Backend] Bookings count: ' + bookings.length);
@@ -444,9 +426,8 @@ function getInitialData() {
       capacitySettings: capacitySettings,
       allowanceChanges: allowanceChanges,
       appSettings: appSettings,
-      deskPlan: deskPlan,
-      birthdays: birthdays,
-      dailyOverrides: dailyOverrides
+      deskPlanner: deskPlanner,
+      birthdays: birthdays
     };
     
     // Verify the result is valid before returning
@@ -547,16 +528,7 @@ function setupDatabase(ss) {
     s.appendRow(['emailNotificationsEnabled', 'false']);
     s.appendRow(['appUrl', '']);
   }
-  if (!ss.getSheetByName('DeskOverrides')) {
-    const s = ss.insertSheet('DeskOverrides');
-    s.appendRow(['OverridesJSON']);
-    s.appendRow(['{}']); // Initialize with an empty JSON object
-  }
-  if (!ss.getSheetByName('DeskLayouts')) {
-    const s = ss.insertSheet('DeskLayouts');
-    s.appendRow(['LayoutJSON']);
-    s.appendRow(['']);
-  }
+  deskEnsureSheets_(ss);
 }
 
 // logAction — writes a row to the AuditLogs sheet.
@@ -616,98 +588,290 @@ function getAllAuditLogs() {
   }
 }
 
-function logDeskOverride(dateStr, row, col, email, newVal, action) {
-  try {
-    logAction(email, 'Desk Plan Override', `Date: ${dateStr}, Desk: R${row+1}C${col+1}, Action: ${action}, Value: ${newVal}`);
-    return { success: true };
-  } catch (e) {
-    return { success: false, message: e.toString() };
+// --- DESK PLANNER ---
+// Storage:
+//   DeskConfig          A2 = JSON { banks: [{ id, name, desks }] }
+//   DeskWeekly          one row per filled seat in the standard week: Day | Seat | Email
+//   DeskDateAssignments one row per seat that differs from the weekly plan on a date:
+//                       Date (yyyy-MM-dd text) | Seat | Email ('' = deliberately empty) | Source (admin/self) | BookingID | UpdatedBy | UpdatedAt
+// A seat id is "<bankId>-<deskNumber>", e.g. "A-3".
+
+const DESK_SHEET_CONFIG = 'DeskConfig';
+const DESK_SHEET_WEEKLY = 'DeskWeekly';
+const DESK_SHEET_DATES = 'DeskDateAssignments';
+const DESK_WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+const DESK_DEFAULT_CONFIG = { banks: [{ id: 'A', name: 'Bank A', desks: 8 }, { id: 'B', name: 'Bank B', desks: 8 }] };
+const DESK_MAX_DESKS_PER_BANK = 40;
+const DESK_KEEP_PAST_DAYS = 60; // older per-date rows are pruned on save
+
+function deskEnsureSheets_(ss) {
+  if (!ss.getSheetByName(DESK_SHEET_CONFIG)) {
+    const s = ss.insertSheet(DESK_SHEET_CONFIG);
+    s.appendRow(['ConfigJSON']);
+    s.appendRow([JSON.stringify(DESK_DEFAULT_CONFIG)]);
+  }
+  if (!ss.getSheetByName(DESK_SHEET_WEEKLY)) {
+    const s = ss.insertSheet(DESK_SHEET_WEEKLY);
+    s.appendRow(['Day', 'Seat', 'Email']);
+  }
+  if (!ss.getSheetByName(DESK_SHEET_DATES)) {
+    const s = ss.insertSheet(DESK_SHEET_DATES);
+    s.appendRow(['Date', 'Seat', 'Email', 'Source', 'BookingID', 'UpdatedBy', 'UpdatedAt']);
+    s.getRange('A:A').setNumberFormat('@'); // keep dates as plain text, no timezone shifts
   }
 }
 
-function saveDeskOverrides(overridesMap, logs) {
+function deskTz_() {
+  return Session.getScriptTimeZone() || 'Europe/London';
+}
+
+function deskDateKey_(value) {
+  if (value instanceof Date) return Utilities.formatDate(value, deskTz_(), 'yyyy-MM-dd');
+  return String(value || '').trim();
+}
+
+function deskIsValidDateKey_(s) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+}
+
+function deskNormaliseConfig_(config) {
+  const banks = (config && Array.isArray(config.banks)) ? config.banks : [];
+  const seen = {};
+  const clean = [];
+  banks.forEach(function(b) {
+    const id = String((b && b.id) || '').trim().replace(/[^A-Za-z0-9]/g, '');
+    if (!id || seen[id]) return;
+    seen[id] = true;
+    const desks = Math.max(1, Math.min(DESK_MAX_DESKS_PER_BANK, Math.floor(Number(b.desks) || 0)));
+    const name = String(b.name || ('Bank ' + id)).trim().substring(0, 60) || ('Bank ' + id);
+    clean.push({ id: id, name: name, desks: desks });
+  });
+  return { banks: clean };
+}
+
+function deskValidSeats_(config) {
+  const seats = {};
+  config.banks.forEach(function(b) {
+    for (let n = 1; n <= b.desks; n++) seats[b.id + '-' + n] = true;
+  });
+  return seats;
+}
+
+function deskReadConfig_(ss) {
+  const sheet = ss.getSheetByName(DESK_SHEET_CONFIG);
+  if (!sheet) return DESK_DEFAULT_CONFIG;
   try {
-    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-    let sheet = ss.getSheetByName('DeskOverrides');
-    if (!sheet) { 
-      setupDatabase(ss); 
-      sheet = ss.getSheetByName('DeskOverrides'); 
+    const raw = String(sheet.getRange(2, 1).getValue() || '');
+    const parsed = deskNormaliseConfig_(JSON.parse(raw));
+    return parsed.banks.length ? parsed : DESK_DEFAULT_CONFIG;
+  } catch (e) {
+    return DESK_DEFAULT_CONFIG;
+  }
+}
+
+// Returns { config, weekly: { Monday: { 'A-1': email } }, dates: { '2026-12-04': { 'A-1': { email, source, bookingId } } } }
+function deskReadPlanner_(ss) {
+  deskEnsureSheets_(ss);
+  const config = deskReadConfig_(ss);
+
+  const weekly = {};
+  DESK_WEEKDAYS.forEach(function(d) { weekly[d] = {}; });
+  const wSheet = ss.getSheetByName(DESK_SHEET_WEEKLY);
+  const wData = wSheet.getDataRange().getValues();
+  for (let i = 1; i < wData.length; i++) {
+    const day = String(wData[i][0] || '').trim();
+    const seat = String(wData[i][1] || '').trim();
+    const email = String(wData[i][2] || '').trim();
+    if (weekly[day] && seat && email) weekly[day][seat] = email;
+  }
+
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - DESK_KEEP_PAST_DAYS);
+  const cutoffKey = deskDateKey_(cutoff);
+  const dates = {};
+  const dSheet = ss.getSheetByName(DESK_SHEET_DATES);
+  const dData = dSheet.getDataRange().getValues();
+  for (let i = 1; i < dData.length; i++) {
+    const dateKey = deskDateKey_(dData[i][0]);
+    const seat = String(dData[i][1] || '').trim();
+    if (!deskIsValidDateKey_(dateKey) || !seat || dateKey < cutoffKey) continue;
+    if (!dates[dateKey]) dates[dateKey] = {};
+    dates[dateKey][seat] = {
+      email: String(dData[i][2] || '').trim(),
+      source: String(dData[i][3] || 'admin').trim(),
+      bookingId: String(dData[i][4] || '').trim()
+    };
+  }
+  return { config: config, weekly: weekly, dates: dates };
+}
+
+function deskCurrentEmployee_(ss) {
+  const email = Session.getActiveUser().getEmail();
+  const empSheet = ss.getSheetByName('Employees');
+  const rows = empSheet ? empSheet.getDataRange().getValues() : [];
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][1] || '').trim().toLowerCase() === String(email).toLowerCase()) {
+      return { email: String(rows[i][1]).trim(), role: String(rows[i][3] || '').trim() };
     }
-    
-    // Save the entire state map as a JSON string so it can be instantly loaded by other users
-    sheet.getRange(2, 1).setValue(JSON.stringify(overridesMap));
-    
-    return { success: true };
-  } catch (e) {
-    console.error("Save Overrides Failed: " + e.toString());
-    return { success: false, message: e.toString() };
+  }
+  return { email: email, role: '' };
+}
+
+function deskRequireAdmin_(ss) {
+  const me = deskCurrentEmployee_(ss);
+  if (me.role !== 'Admin') throw new Error('Only admins can change the desk plan.');
+  return me;
+}
+
+function deskWithLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
   }
 }
 
-
-function getDeskLayout() {
-  try {
-    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-    let sheet = ss.getSheetByName('DeskLayouts');
-    if (!sheet) {
-      setupDatabase(ss);
-      sheet = ss.getSheetByName('DeskLayouts');
-    }
-    return String(sheet.getRange(2, 1).getValue() || '');
-  } catch (e) {
-    console.error('getDeskLayout failed: ' + e.toString());
-    return '';
+function deskPruneOldDates_(sheet) {
+  const data = sheet.getDataRange().getValues();
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - DESK_KEEP_PAST_DAYS);
+  const cutoffKey = deskDateKey_(cutoff);
+  for (let i = data.length - 1; i >= 1; i--) {
+    const key = deskDateKey_(data[i][0]);
+    if (!deskIsValidDateKey_(key) || key < cutoffKey) sheet.deleteRow(i + 1);
   }
 }
 
-function saveDeskLayout(day, layoutJson) {
-  try {
-    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-    setupDatabase(ss);
-    const userEmail = Session.getActiveUser().getEmail();
-    const employeesSheet = ss.getSheetByName('Employees');
-    const employeeRows = employeesSheet ? employeesSheet.getDataRange().getValues() : [];
-    const currentUser = employeeRows.slice(1).map(function(row) {
-      return { email: String(row[1] || '').trim(), role: String(row[3] || '').trim() };
-    }).find(function(employee) {
-      return employee.email === userEmail;
+// Called from the planner: returns the latest plan (used to refresh after saves).
+function getDeskPlanner() {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  return deskReadPlanner_(ss);
+}
+
+// Admin: save bank setup + the full standard week.
+// weekly = { Monday: { 'A-1': 'email', ... }, ... }
+function saveDeskWeeklyPlan(config, weekly) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  deskEnsureSheets_(ss);
+  const me = deskRequireAdmin_(ss);
+  const cleanConfig = deskNormaliseConfig_(config);
+  if (!cleanConfig.banks.length) throw new Error('At least one bank of desks is needed.');
+  const validSeats = deskValidSeats_(cleanConfig);
+
+  return deskWithLock_(function() {
+    ss.getSheetByName(DESK_SHEET_CONFIG).getRange(2, 1).setValue(JSON.stringify(cleanConfig));
+
+    const rows = [];
+    DESK_WEEKDAYS.forEach(function(day) {
+      const dayMap = (weekly && weekly[day]) || {};
+      const usedEmails = {};
+      Object.keys(dayMap).sort().forEach(function(seat) {
+        const email = String(dayMap[seat] || '').trim();
+        if (!email || !validSeats[seat] || usedEmails[email.toLowerCase()]) return;
+        usedEmails[email.toLowerCase()] = true;
+        rows.push([day, seat, email]);
+      });
     });
 
-    if (!currentUser || (currentUser.role !== 'Admin' && currentUser.role !== 'Manager')) {
-      throw new Error('Only admins and managers can save desk layouts.');
-    }
+    const wSheet = ss.getSheetByName(DESK_SHEET_WEEKLY);
+    const lastRow = wSheet.getLastRow();
+    if (lastRow > 1) wSheet.getRange(2, 1, lastRow - 1, 3).clearContent();
+    if (rows.length) wSheet.getRange(2, 1, rows.length, 3).setValues(rows);
 
-    const dayNames = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-    if (!dayNames.includes(day)) {
-      throw new Error('Invalid day name: ' + day);
-    }
+    const bankSummary = cleanConfig.banks.map(function(b) { return b.name + ' (' + b.desks + ')'; }).join(', ');
+    logAction(me.email, 'Desk Plan Weekly Saved', 'Standard week saved: ' + rows.length + ' seat(s) filled. Banks: ' + bankSummary);
+    return { success: true, planner: deskReadPlanner_(ss) };
+  });
+}
 
-    const sheet = ss.getSheetByName('DeskLayouts');
-    const existing = String(sheet.getRange(2, 1).getValue() || '');
-    let allLayouts = {};
-    if (existing) {
-      try {
-        const parsed = JSON.parse(existing);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-            dayNames.some(function(d) { return Object.prototype.hasOwnProperty.call(parsed, d); })) {
-          allLayouts = parsed;
-        } else {
-          // Old flat-array or single-layout format — migrate to Monday
-          allLayouts = { Monday: parsed };
-        }
-      } catch (parseErr) {
-        allLayouts = {};
-      }
-    }
+// Admin: save the changes for one date. changes = { 'A-1': { email, source, bookingId } } —
+// only seats that differ from the standard week; email '' means the desk is kept empty that day.
+function saveDeskDatePlan(dateKey, changes) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  deskEnsureSheets_(ss);
+  const me = deskRequireAdmin_(ss);
+  if (!deskIsValidDateKey_(dateKey)) throw new Error('Invalid date: ' + dateKey);
+  const validSeats = deskValidSeats_(deskReadConfig_(ss));
 
-    allLayouts[day] = JSON.parse(layoutJson || '[]');
-    sheet.getRange(2, 1).setValue(JSON.stringify(allLayouts));
-    logAction(userEmail, 'Desk Layout Saved', 'Desk layout updated for ' + day + ' via editor');
-    return { success: true };
-  } catch (e) {
-    console.error('saveDeskLayout failed: ' + e.toString());
-    throw e;
+  return deskWithLock_(function() {
+    const sheet = ss.getSheetByName(DESK_SHEET_DATES);
+    const data = sheet.getDataRange().getValues();
+    for (let i = data.length - 1; i >= 1; i--) {
+      if (deskDateKey_(data[i][0]) === dateKey) sheet.deleteRow(i + 1);
+    }
+    const now = new Date();
+    const rows = [];
+    Object.keys(changes || {}).sort().forEach(function(seat) {
+      if (!validSeats[seat]) return;
+      const c = changes[seat] || {};
+      const source = c.source === 'self' ? 'self' : 'admin';
+      rows.push([dateKey, seat, String(c.email || '').trim(), source, String(c.bookingId || ''), me.email, now]);
+    });
+    if (rows.length) {
+      const start = sheet.getLastRow() + 1;
+      sheet.getRange(start, 1, rows.length, 1).setNumberFormat('@');
+      sheet.getRange(start, 1, rows.length, 7).setValues(rows);
+    }
+    deskPruneOldDates_(sheet);
+    logAction(me.email, 'Desk Plan Date Saved', 'Desk plan for ' + dateKey + ' saved with ' + rows.length + ' change(s) from the standard week');
+    return { success: true, planner: deskReadPlanner_(ss) };
+  });
+}
+
+// Anyone: reserve desks for office days they have booked.
+// claims = [{ date: 'yyyy-MM-dd', seat: 'A-3' }], bookingId = id returned by submitBooking.
+// Non-admins may only claim for themselves (managers also for people they book for).
+function claimDeskSeats(email, claims, bookingId) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  deskEnsureSheets_(ss);
+  const me = deskCurrentEmployee_(ss);
+  const target = String(email || me.email).trim();
+  const isSelf = target.toLowerCase() === String(me.email).toLowerCase();
+  if (!isSelf && me.role !== 'Admin' && me.role !== 'Manager') {
+    throw new Error('You can only reserve desks for yourself.');
   }
+  const validSeats = deskValidSeats_(deskReadConfig_(ss));
+
+  return deskWithLock_(function() {
+    const sheet = ss.getSheetByName(DESK_SHEET_DATES);
+    const data = sheet.getDataRange().getValues();
+    const now = new Date();
+    const taken = [];
+    const rows = [];
+    (claims || []).forEach(function(claim) {
+      const dateKey = String(claim.date || '');
+      const seat = String(claim.seat || '');
+      if (!deskIsValidDateKey_(dateKey) || !validSeats[seat]) return;
+      let clash = false;
+      for (let i = data.length - 1; i >= 1; i--) {
+        if (deskDateKey_(data[i][0]) !== dateKey) continue;
+        const rowSeat = String(data[i][1] || '').trim();
+        const rowEmail = String(data[i][2] || '').trim();
+        if (rowSeat === seat && rowEmail && rowEmail.toLowerCase() !== target.toLowerCase()) {
+          clash = true;
+        } else if (rowSeat === seat || rowEmail.toLowerCase() === target.toLowerCase()) {
+          // replace an empty marker on this seat, or this person's earlier seat that day
+          sheet.deleteRow(i + 1);
+          data.splice(i, 1);
+        }
+      }
+      if (clash) { taken.push(dateKey + ' ' + seat); return; }
+      rows.push([dateKey, seat, target, 'self', String(bookingId || ''), me.email, now]);
+    });
+    if (rows.length) {
+      const start = sheet.getLastRow() + 1;
+      sheet.getRange(start, 1, rows.length, 1).setNumberFormat('@');
+      sheet.getRange(start, 1, rows.length, 7).setValues(rows);
+      logAction(me.email, 'Desk Reserved', 'Reserved ' + rows.map(function(r) { return r[1] + ' on ' + r[0]; }).join(', ') + ' for ' + target, { bookingId: String(bookingId || '') });
+    }
+    return {
+      success: taken.length === 0,
+      message: taken.length ? 'Someone has just taken: ' + taken.join(', ') + '. Please ask an admin to seat you.' : '',
+      planner: deskReadPlanner_(ss)
+    };
+  });
 }
 
 function submitBooking(formObj) {
