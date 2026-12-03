@@ -4791,7 +4791,7 @@
 
       // --- shared bank renderer ---
       // tileFn(seat) returns { cls, html, attrs }
-      function dpBanksHtml(config, tileFn, compact) {
+      function dpBanksHtml(config, tileFn, compact, stacked) {
         // Each bank is one table: desks along the top and bottom, plus one desk at each end facing in.
         // 8 desks = 1-3 top, 4-6 bottom, 7 left end, 8 right end.
         var tileSize = compact ? 'w-16 h-14 text-[10px]' : 'w-24 h-20 text-xs';
@@ -4802,7 +4802,8 @@
             '<span class="absolute top-0.5 left-1 text-[9px] font-bold text-gray-400">' + seat.n + '</span>' + t.html + '</div>';
         }
         function rowHtml(row) { return '<div class="flex ' + gap + ' justify-center">' + row.map(tileHtml).join('') + '</div>'; }
-        return '<div class="flex flex-wrap gap-6 justify-center items-start">' + config.banks.map(function(bank) {
+        var wrapCls = stacked ? 'flex flex-col gap-5 items-center' : 'flex flex-wrap gap-6 justify-center items-start';
+        return '<div class="' + wrapCls + '">' + config.banks.map(function(bank) {
           var seat = function(n) { return { id: bank.id + '-' + n, bankId: bank.id, n: n }; };
           var hasEnds = bank.desks >= 4;
           var middle = hasEnds ? bank.desks - 2 : bank.desks;
@@ -4822,8 +4823,8 @@
         }).join('') + '</div>';
       }
 
-      function dpPersonTileHtml(email, sub, subCls) {
-        return '<div class="w-7 h-7 rounded-full bg-green-700 text-white flex items-center justify-center text-[10px] font-bold mb-0.5">' + dpEsc(dpInitials(email)) + '</div>' +
+      function dpPersonTileHtml(email, sub, subCls, avatarCls) {
+        return '<div class="w-7 h-7 rounded-full ' + (avatarCls || 'bg-green-700') + ' text-white flex items-center justify-center text-[10px] font-bold mb-0.5">' + dpEsc(dpInitials(email)) + '</div>' +
           '<span class="font-bold text-gray-800 truncate w-full">' + dpEsc(dpShortName(email)) + '</span>' +
           (sub ? '<span class="text-[9px] font-bold truncate w-full ' + (subCls || 'text-gray-500') + '">' + dpEsc(sub) + '</span>' : '');
       }
@@ -4853,6 +4854,7 @@
         html += '<div class="w-full rounded-lg mb-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-white" style="background-color:#004E37">' +
           '<div class="font-bold text-sm"><i class="fa-solid fa-building-columns mr-2"></i>' + dpEsc(dpPrettyDate(key)) + '</div>' +
           '<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">' +
+            '<span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-blue-200 border-2 border-blue-500 inline-block"></span>Your desk</span>' +
             '<span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-white border-2 border-green-400 inline-block"></span>In office</span>' +
             '<span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded bg-amber-100 border-2 border-amber-400 inline-block"></span>Reserved for the day</span>' +
             '<span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded border-2 border-dashed border-gray-300 inline-block"></span>Free</span>' +
@@ -4866,14 +4868,29 @@
 
         var me = String(appData.currentUser.email).toLowerCase();
         var pickable = !!pb;
+
+        // "Where am I sitting?" line for whoever is logged in
+        var mySeat = Object.keys(resolved.seats).find(function(id) { return String(resolved.seats[id].email).toLowerCase() === me; });
+        var myStatus = dpStatusOn(appData.currentUser.email, key);
+        if (mySeat) {
+          html += '<div class="w-full mb-4 rounded-lg bg-blue-50 border border-blue-300 px-4 py-2 text-sm text-blue-900"><i class="fa-solid fa-location-dot mr-2 text-blue-600"></i>Your desk: <strong>' + dpEsc(dpSeatLabel(mySeat, config)) + '</strong></div>';
+        } else if (myStatus.code === 'office') {
+          html += '<div class="w-full mb-4 rounded-lg bg-amber-50 border border-amber-300 px-4 py-2 text-sm text-amber-800"><i class="fa-solid fa-circle-info mr-2"></i>You\'re in the office but don\'t have a desk yet - please speak to an admin.</div>';
+        } else {
+          html += '<div class="w-full mb-4 rounded-lg bg-gray-50 border border-gray-200 px-4 py-2 text-sm text-gray-600"><i class="fa-solid fa-house-laptop mr-2"></i>You\'re not in the office this day (' + dpEsc(myStatus.label) + ').</div>';
+        }
+
         html += dpBanksHtml(config, function(seat) {
           var s = resolved.seats[seat.id] || { email: '' };
           if (s.email) {
             var st = dpStatusOn(s.email, key);
             var isMe = String(s.email).toLowerCase() === me;
             var reserved = s.source === 'self';
+            if (isMe) {
+              return { cls: 'bg-blue-100 border-blue-500 shadow-md ring-2 ring-blue-300', html: dpPersonTileHtml(s.email, 'Your desk', 'text-blue-700', 'bg-blue-600') };
+            }
             var sub = reserved ? 'Reserved' : (st.code === 'office' ? '' : st.label);
-            var cls = (reserved ? 'bg-amber-50 border-amber-400' : 'bg-white border-green-400 shadow-sm') + (isMe ? ' ring-2 ring-offset-1 ring-yellow-400' : '');
+            var cls = reserved ? 'bg-amber-50 border-amber-400' : 'bg-white border-green-400 shadow-sm';
             return { cls: cls, html: dpPersonTileHtml(s.email, sub, reserved ? 'text-amber-600' : 'text-red-500') };
           }
           var freedNote = s.freedFrom ? '<span class="text-[9px] text-gray-400 truncate w-full">' + dpEsc(dpShortName(s.freedFrom.email) + ' · ' + s.freedFrom.label) + '</span>' : '';
@@ -4885,7 +4902,7 @@
             };
           }
           return { cls: 'bg-white border-dashed border-gray-300 text-gray-400', html: '<i class="fa-solid fa-chair text-gray-300 mb-0.5"></i><span class="font-bold uppercase tracking-wide">Free</span>' + freedNote };
-        }, false);
+        }, false, true);
 
         // people in the office with no desk
         var seated = {};
