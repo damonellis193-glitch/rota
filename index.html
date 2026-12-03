@@ -201,6 +201,8 @@
 
         <!-- DASHBOARD -->
         <div id="view-dashboard" class="hidden w-full space-y-6 p-4 md:p-6">
+          <!-- HOME PAGE MESSAGE (set by admins) -->
+          <div id="dashboard-announcement" class="hidden"></div>
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
             <!-- Allowance -->
             <div class="bg-white rounded-xl shadow-md p-6 border-t-4 border-green-600 relative overflow-hidden">
@@ -531,6 +533,42 @@
 
         <!-- ADMIN -->
         <div id="view-admin" class="hidden w-full space-y-8 p-4 md:p-6">
+          <!-- HOME PAGE MESSAGE EDITOR (Admin Only) -->
+          <div id="admin-only-announcement" class="bg-white rounded-xl shadow overflow-hidden border-t-4 border-blue-500">
+            <div class="px-6 py-4 border-b border-gray-100 bg-blue-50 flex flex-wrap justify-between items-center gap-2">
+              <h3 class="font-bold text-blue-900"><i class="fa-solid fa-bullhorn mr-2"></i>Home Page Message</h3>
+              <span id="announcement-status" class="text-xs font-bold text-gray-500"></span>
+            </div>
+            <div class="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div class="space-y-3">
+                <div>
+                  <label for="announcement-text" class="text-xs font-bold uppercase text-gray-500 block mb-1">Message (shown at the top of everyone's dashboard)</label>
+                  <textarea id="announcement-text" rows="3" maxlength="1000" oninput="onAnnouncementEdited()" class="w-full border rounded p-2 text-sm" placeholder="e.g. Office closed Friday 19th for the deep clean - everyone WFH."></textarea>
+                </div>
+                <div class="flex flex-wrap gap-3">
+                  <label class="text-xs font-bold uppercase text-gray-500">Style
+                    <select id="announcement-level" onchange="onAnnouncementEdited()" class="block border rounded p-2 text-sm font-normal normal-case text-gray-800 bg-white">
+                      <option value="info">Info (blue)</option>
+                      <option value="important">Important (amber)</option>
+                      <option value="urgent">Urgent (red, can't be dismissed)</option>
+                    </select>
+                  </label>
+                  <label class="text-xs font-bold uppercase text-gray-500">Show until (optional)
+                    <input type="date" id="announcement-until" onchange="onAnnouncementEdited()" class="block border rounded p-2 text-sm font-normal text-gray-800">
+                  </label>
+                </div>
+                <div class="flex flex-wrap gap-2 pt-1">
+                  <button id="announcement-publish-btn" onclick="publishAnnouncement()" class="btn-primary text-sm px-5 py-2 rounded font-bold"><i class="fa-solid fa-paper-plane mr-1"></i>Publish</button>
+                  <button id="announcement-remove-btn" onclick="removeAnnouncement()" class="text-sm px-4 py-2 rounded font-bold border border-red-300 text-red-600 hover:bg-red-50"><i class="fa-solid fa-trash mr-1"></i>Remove message</button>
+                </div>
+              </div>
+              <div>
+                <p class="text-xs font-bold uppercase text-gray-500 mb-1">Preview</p>
+                <div id="announcement-preview" class="text-sm"><span class="text-gray-400 italic">Type a message to see how it will look.</span></div>
+              </div>
+            </div>
+          </div>
+
           <div class="bg-white rounded-xl shadow overflow-hidden border-t-4 border-yellow-400">
             <div class="px-6 py-4 border-b border-gray-100 bg-yellow-50 flex justify-between items-center">
               <h3 class="font-bold text-green-900">Pending & Cancellation Requests (<span id="pending-count">0</span>)</h3>
@@ -1250,6 +1288,11 @@
                 if (!Object.keys(changes).length) delete window._mockDeskPlanner.dates[dateKey];
                 setTimeout(function() { self._s({ success: true, planner: JSON.parse(JSON.stringify(window._mockDeskPlanner)) }); }, 300);
               },
+              saveAnnouncement: function(msg) {
+                var self = this;
+                var s = { announcementText: msg.text || '', announcementLevel: msg.text ? (msg.level || 'info') : '', announcementUntil: msg.text ? (msg.until || '') : '', announcementUpdatedAt: msg.text ? new Date().toISOString() : '', announcementBy: msg.text ? 'admin@preview.com' : '' };
+                setTimeout(function() { self._s({ success: true, appSettings: s }); }, 300);
+              },
               claimDeskSeats: function(email, claims, bookingId) {
                 var self = this;
                 claims.forEach(function(c) {
@@ -1654,6 +1697,7 @@
           loadMyMorriRemovals();
           renderAllowanceChanges();
           loadEmailSettings();
+          loadAnnouncementEditor();
         }
       }
 
@@ -1924,6 +1968,7 @@
 
       // --- RENDERERS ---
       function renderDashboard() {
+        renderAnnouncementBanner();
         var myBookings = appData.bookings.filter(function(b) { return b.email === appData.currentUser.email && b.status !== 'Cancelled'; });
         var myProfile = null;
         for (var i = 0; i < appData.employees.length; i++) {
@@ -2521,7 +2566,7 @@
         renderActiveBookings();
 
         // Show/hide admin-only sections
-        var adminOnlySections = ['admin-only-allowance-changes', 'admin-only-email-settings', 'admin-only-colleague-mgmt', 'my-morri-section', 'my-morri-removals-section', 'admin-only-sickness', 'admin-only-audit-logs'];
+        var adminOnlySections = ['admin-only-announcement', 'admin-only-allowance-changes', 'admin-only-email-settings', 'admin-only-colleague-mgmt', 'my-morri-section', 'my-morri-removals-section', 'admin-only-sickness', 'admin-only-audit-logs'];
         adminOnlySections.forEach(function(id) {
           var el = document.getElementById(id);
           if (el) el.classList.toggle('hidden', !isAdmin);
@@ -2661,11 +2706,134 @@
           emailNotificationsEnabled: (appData.appSettings || {}).emailNotificationsEnabled || 'false',
           appUrl: (document.getElementById('app-url-input') || {}).value || ''
         };
-        appData.appSettings = settings;
+        appData.appSettings = copyObject(appData.appSettings || {}, settings);
         google.script.run
           .withSuccessHandler(function() { alert('Settings saved!'); })
           .withFailureHandler(handleServerError)
           .saveAppSettings(settings);
+      }
+
+      // --- HOME PAGE MESSAGE ---
+      var ANNOUNCEMENT_STYLES = {
+        info:      { box: 'bg-blue-50 border-blue-400 text-blue-900',   icon: 'fa-circle-info',          iconCls: 'text-blue-500',  title: 'Notice' },
+        important: { box: 'bg-amber-50 border-amber-400 text-amber-900', icon: 'fa-triangle-exclamation', iconCls: 'text-amber-500', title: 'Important' },
+        urgent:    { box: 'bg-red-50 border-red-500 text-red-900',      icon: 'fa-bullhorn',             iconCls: 'text-red-600',   title: 'Urgent' }
+      };
+      var announcementEditorDirty = false;
+
+      function announcementEsc(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function announcementTodayKey() {
+        var d = new Date();
+        return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+      }
+
+      function getActiveAnnouncement() {
+        var s = appData.appSettings || {};
+        var text = String(s.announcementText || '').trim();
+        if (!text) return null;
+        var until = String(s.announcementUntil || '');
+        if (until && until < announcementTodayKey()) return null; // expired
+        return { text: text, level: ANNOUNCEMENT_STYLES[s.announcementLevel] ? s.announcementLevel : 'info', until: until, updatedAt: s.announcementUpdatedAt || text };
+      }
+
+      function announcementHtml(a, dismissible) {
+        var st = ANNOUNCEMENT_STYLES[a.level];
+        return '<div class="rounded-xl border-l-4 shadow-sm px-4 py-3 flex items-start gap-3 ' + st.box + '">' +
+          '<i class="fa-solid ' + st.icon + ' ' + st.iconCls + ' text-lg mt-0.5"></i>' +
+          '<div class="flex-1 min-w-0"><p class="text-xs font-bold uppercase tracking-wide opacity-70">' + st.title + '</p>' +
+          '<p class="text-sm whitespace-pre-line break-words">' + announcementEsc(a.text) + '</p></div>' +
+          (dismissible && a.level !== 'urgent' ? '<button onclick="dismissAnnouncement()" title="Hide this message" class="opacity-50 hover:opacity-100 px-1"><i class="fa-solid fa-xmark"></i></button>' : '') +
+          '</div>';
+      }
+
+      function renderAnnouncementBanner() {
+        var el = document.getElementById('dashboard-announcement');
+        if (!el) return;
+        var a = getActiveAnnouncement();
+        var dismissed = null;
+        try { dismissed = localStorage.getItem('rotaAnnouncementDismissed'); } catch (e) {}
+        if (!a || (a.level !== 'urgent' && dismissed === a.updatedAt)) {
+          el.classList.add('hidden');
+          el.innerHTML = '';
+          return;
+        }
+        el.innerHTML = announcementHtml(a, true);
+        el.classList.remove('hidden');
+      }
+
+      function dismissAnnouncement() {
+        var a = getActiveAnnouncement();
+        if (!a) return;
+        try { localStorage.setItem('rotaAnnouncementDismissed', a.updatedAt); } catch (e) {}
+        renderAnnouncementBanner();
+      }
+
+      function loadAnnouncementEditor() {
+        if (announcementEditorDirty) return; // don't overwrite what the admin is typing
+        var s = appData.appSettings || {};
+        var textEl = document.getElementById('announcement-text');
+        if (!textEl) return;
+        textEl.value = s.announcementText || '';
+        document.getElementById('announcement-level').value = ANNOUNCEMENT_STYLES[s.announcementLevel] ? s.announcementLevel : 'info';
+        document.getElementById('announcement-until').value = s.announcementUntil || '';
+        updateAnnouncementPreview();
+      }
+
+      function onAnnouncementEdited() {
+        announcementEditorDirty = true;
+        updateAnnouncementPreview();
+      }
+
+      function updateAnnouncementPreview() {
+        var text = document.getElementById('announcement-text').value.trim();
+        var level = document.getElementById('announcement-level').value;
+        var preview = document.getElementById('announcement-preview');
+        preview.innerHTML = text ? announcementHtml({ text: text, level: level }, false) : '<span class="text-gray-400 italic">Type a message to see how it will look.</span>';
+        var s = appData.appSettings || {};
+        var live = getActiveAnnouncement();
+        var status = document.getElementById('announcement-status');
+        if (live) {
+          status.innerHTML = '<span class="text-green-700"><i class="fa-solid fa-circle text-[8px] mr-1"></i>Live' + (live.until ? ' until ' + announcementEsc(formatDate(live.until + 'T12:00:00')) : '') + '</span>' +
+            (s.announcementBy ? ' <span class="font-normal">· by ' + announcementEsc(s.announcementBy) + '</span>' : '');
+        } else if (s.announcementText) {
+          status.textContent = 'Expired - not showing';
+        } else {
+          status.textContent = 'No message showing';
+        }
+        document.getElementById('announcement-remove-btn').classList.toggle('hidden', !s.announcementText);
+      }
+
+      function saveAnnouncementToServer(payload, doneMsg) {
+        var btn = document.getElementById('announcement-publish-btn');
+        btn.disabled = true;
+        google.script.run
+          .withSuccessHandler(function(res) {
+            btn.disabled = false;
+            if (res && res.appSettings) appData.appSettings = res.appSettings;
+            announcementEditorDirty = false;
+            loadAnnouncementEditor();
+            renderAnnouncementBanner();
+            alert(doneMsg);
+          })
+          .withFailureHandler(function(err) { btn.disabled = false; handleServerError(err); })
+          .saveAnnouncement(payload);
+      }
+
+      function publishAnnouncement() {
+        var text = document.getElementById('announcement-text').value.trim();
+        if (!text) { alert('Type a message first, or use "Remove message" to clear it.'); return; }
+        var until = document.getElementById('announcement-until').value;
+        if (until && until < announcementTodayKey()) { alert('The "show until" date is in the past.'); return; }
+        saveAnnouncementToServer({ text: text, level: document.getElementById('announcement-level').value, until: until },
+          'Message published - everyone will see it on their dashboard.');
+      }
+
+      function removeAnnouncement() {
+        if (!confirm('Remove the home page message for everyone?')) return;
+        saveAnnouncementToServer({ text: '' }, 'Message removed.');
       }
 
       // --- ALLOWANCE CHANGES FUNCTIONS ---

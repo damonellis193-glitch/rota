@@ -1475,6 +1475,65 @@ function saveAppSettings(settingsObj) {
   return { success: true };
 }
 
+// --- HOME PAGE MESSAGE (announcement shown on everyone's dashboard) ---
+
+function readAppSettingsMap_(ss) {
+  const sheet = ss.getSheetByName('AppSettings');
+  const map = {};
+  if (!sheet) return map;
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][0]) map[String(data[i][0]).trim()] = String(data[i][1] || '').trim();
+  }
+  return map;
+}
+
+// Admin only. msg = { text, level: 'info'|'important'|'urgent', until: 'yyyy-MM-dd' or '' }.
+// An empty text removes the message.
+function saveAnnouncement(msg) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  setupDatabase(ss);
+  const me = deskCurrentEmployee_(ss);
+  if (me.role !== 'Admin') throw new Error('Only admins can change the home page message.');
+
+  const text = String((msg && msg.text) || '').trim().substring(0, 1000);
+  const level = ['info', 'important', 'urgent'].indexOf(msg && msg.level) !== -1 ? msg.level : 'info';
+  const until = /^\d{4}-\d{2}-\d{2}$/.test(String((msg && msg.until) || '')) ? msg.until : '';
+  const values = {
+    announcementText: text,
+    announcementLevel: text ? level : '',
+    announcementUntil: text ? until : '',
+    announcementUpdatedAt: text ? new Date().toISOString() : '',
+    announcementBy: text ? me.email : ''
+  };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sheet = ss.getSheetByName('AppSettings');
+    const data = sheet.getDataRange().getValues();
+    Object.keys(values).forEach(function(key) {
+      let row = -1;
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][0]).trim() === key) { row = i + 1; break; }
+      }
+      if (row === -1) {
+        row = sheet.getLastRow() + 1;
+        sheet.getRange(row, 1).setValue(key);
+        data.push([key, '']);
+      }
+      // plain text so dates/timestamps are not converted by Sheets
+      sheet.getRange(row, 2).setNumberFormat('@').setValue(values[key]);
+    });
+  } finally {
+    lock.releaseLock();
+  }
+
+  logAction(me.email, text ? 'Home Page Message Published' : 'Home Page Message Removed',
+    text ? ('[' + level + (until ? ', until ' + until : '') + '] ' + text) : 'Message removed');
+  return { success: true, appSettings: readAppSettingsMap_(ss) };
+}
+
 // --- ALLOWANCE CHANGES FUNCTIONS ---
 
 function saveAllowanceChange(data) {
